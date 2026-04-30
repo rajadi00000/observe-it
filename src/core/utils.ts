@@ -30,3 +30,27 @@ export function generateSessionId(): string {
     return generateId();
   }
 }
+
+/**
+ * Determines whether the current session should be instrumented.
+ *
+ * The decision is persisted in `sessionStorage` so it remains stable across
+ * hot-reloads, React strict-mode double-mounts, and SPA navigations within
+ * the same tab. Without persistence, a `sampleRate: 0.1` config would roll
+ * the dice every time `ObservabilityWrapper` re-mounts, producing inconsistent
+ * coverage within a single user journey.
+ */
+export function getSamplingDecision(sampleRate: number): boolean {
+  const STORAGE_KEY = '__obs_sampled__';
+  try {
+    const stored = sessionStorage.getItem(STORAGE_KEY);
+    if (stored !== null) {
+      return stored === '1';
+    }
+    const sampled = Math.random() < sampleRate;
+    sessionStorage.setItem(STORAGE_KEY, sampled ? '1' : '0');
+    return sampled;
+  } catch {
+    return Math.random() < sampleRate;
+  }
+}

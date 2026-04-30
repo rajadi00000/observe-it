@@ -10,6 +10,37 @@ const BATCH_SIZE_LIMIT = 20;
 const IDLE_TIMEOUT_MS = 2_000;
 
 /**
+ * `navigator.sendBeacon` is capped at ~64 KB by the spec. We stay 4 KB
+ * below that to leave room for HTTP overhead.
+ */
+const MAX_BEACON_BYTES = 60_000;
+
+/**
+ * String values longer than this within an event payload are truncated before
+ * transmission. Prevents a single crash stack-trace from exceeding the beacon
+ * size limit.
+ */
+const STRING_FIELD_LIMIT = 2_000;
+
+/**
+ * Clamp every string-typed leaf value in `event.payload` to `STRING_FIELD_LIMIT`
+ * characters. Used as a last resort when a serialised batch exceeds `MAX_BEACON_BYTES`.
+ */
+function clampEventStrings(event: TelemetryEvent): TelemetryEvent {
+  const clampedPayload = Object.fromEntries(
+    Object.entries(event.payload as Record<string, unknown>).map(([k, v]) => [
+      k,
+      typeof v === 'string' && v.length > STRING_FIELD_LIMIT
+        ? `${v.slice(0, STRING_FIELD_LIMIT)}\u2026[truncated]`
+        : v,
+    ]),
+  );
+  // The structural shape is preserved (only string values are shortened), so
+  // the discriminated union invariant holds.
+  return { ...event, payload: clampedPayload } as TelemetryEvent;
+}
+
+/**
  * TelemetryBuffer is the core dispatcher for all telemetry.
  *
  * ## Zero-main-thread-blocking guarantee
@@ -111,7 +142,23 @@ export class TelemetryBuffer {
 
     // Drain atomically — splice returns the removed items.
     const batch = this.queue.splice(0);
-    const payload = JSON.stringify(batch);
+    let payload = JSON.stringify(batch);
+
+    // Guard against exceeding the sendBeacon spec limit (~64 KB).
+    if (payload.length > MAX_BEACON_BYTES) {
+      // First, clamp long string fields (handles large stack traces).
+      const clamped = batch.map(clampEventStrings);
+      payload = JSON.stringify(clamped);
+
+      // If still too large (many events), split: send the first half now and
+      // re-queue the second half for the next idle cycle.
+      if (payload.length > MAX_BEACON_BYTES && batch.length > 1) {
+        const mid = Math.ceil(batch.length / 2);
+        this.queue.unshift(...clamped.slice(mid));
+        payload = JSON.stringify(clamped.slice(0, mid));
+        this.scheduleIdleFlush();
+      }
+    }
 
     if (typeof navigator.sendBeacon === 'function') {
       // sendBeacon: non-blocking, survives page unload, no CORS preflight for Blob.

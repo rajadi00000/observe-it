@@ -17,6 +17,9 @@
     "dev": "vite",
     "build": "BUILD_MODE=lib vite build",
     "type-check": "tsc --noEmit && tsc --noEmit --project tsconfig.node.json",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:coverage": "vitest run --coverage",
     "preview": "vite preview"
   },
   "peerDependencies": {
@@ -24,14 +27,29 @@
     "react-dom": ">=17"
   },
   "devDependencies": {
+    "@testing-library/jest-dom": "^6.9.1",
+    "@testing-library/react": "^16.3.2",
+    "@testing-library/user-event": "^14.6.1",
     "@types/node": "^25.6.0",
     "@types/react": "^18.3.0",
     "@types/react-dom": "^18.3.0",
     "@vitejs/plugin-react": "^4.3.0",
+    "@vitest/coverage-v8": "^4.1.5",
+    "jsdom": "^29.1.1",
+    "msw": "^2.14.2",
     "react": "^18.3.0",
     "react-dom": "^18.3.0",
     "typescript": "^5.4.0",
     "vite": "^5.4.0",
-    "vite-plugin-dts": "^4.0.0"
+    "vite-plugin-dts": "^4.0.0",
+    "vitest": "^4.1.5"
+  },
+  "dependencies": {
+    "web-vitals": "^5.2.0"
+  },
+  "msw": {
+    "workerDirectory": [
+      "demo/public"
+    ]
   }
 }

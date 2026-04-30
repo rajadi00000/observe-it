@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { useObservability } from 'observe-it';
 import { CrashyButton } from './CrashyButton';
 
 type ApiState = 'idle' | 'loading' | 'done' | 'error';
@@ -7,6 +8,9 @@ export default function App() {
   const [count, setCount] = useState(0);
   const [apiState, setApiState] = useState<ApiState>('idle');
   const [apiNote, setApiNote] = useState('');
+  const [customSent, setCustomSent] = useState(false);
+
+  const { track } = useObservability();
 
   const handleSlowApi = async () => {
     setApiState('loading');
@@ -26,6 +30,12 @@ export default function App() {
     }
   };
 
+  const handleCustomTrack = () => {
+    track('demo-form-submitted', { step: 3, cartTotal: 49.99, currency: 'USD' });
+    setCustomSent(true);
+    setTimeout(() => setCustomSent(false), 2500);
+  };
+
   return (
     <div style={appStyle}>
       <header style={headerStyle}>
@@ -39,27 +49,29 @@ export default function App() {
           <Badge label="requestIdleCallback" color="#0ea5e9" />
           <Badge label="sendBeacon" color="#8b5cf6" />
           <Badge label="PerformanceObserver" color="#10b981" />
+          <Badge label="Core Web Vitals" color="#f59e0b" />
+          <Badge label="MSW" color="#e879f9" />
         </div>
       </header>
 
       <main style={mainStyle}>
         {/* ── Phase 1 callout ─────────────────────────────────────────── */}
         <div style={calloutStyle}>
-          <strong>Phase 1 — TelemetryBuffer</strong> is always running in the
-          background. Every action below produces an event that is queued,
-          then flushed via <code>requestIdleCallback</code> +{' '}
-          <code>navigator.sendBeacon</code>. Open{' '}
-          <strong>DevTools → Console</strong> to watch the stream.
+          <strong>All events POST to <code>/api/logs</code> — intercepted by MSW.</strong>
+          {' '}Open <strong>DevTools → Console</strong> to see the{' '}
+          <span style={{ color: '#10b981' }}>[MSW]</span> summary and individual{' '}
+          <span style={{ color: '#7dd3fc' }}>[observe-it]</span> events.
+          Check <strong>DevTools → Network</strong> to see the{' '}
+          <code>sendBeacon</code> calls fire with a real <strong>204</strong> status.
         </div>
 
         {/* ── Phase 2: Event delegation ───────────────────────────────── */}
         <section style={sectionStyle}>
           <h2 style={sectionTitle}>Phase 2 — Event Delegation</h2>
           <p style={bodyText}>
-            These buttons only have <code>data-track-id</code> attributes — no
-            explicit <code>onClick</code> tracking call was added. A single
-            delegated listener on <code>window</code> picks them up
-            automatically.
+            Only <code>data-track-id</code> attributes — no <code>onClick</code>{' '}
+            tracking calls. A single delegated listener on <code>window</code>{' '}
+            picks them up automatically, including dynamic elements.
           </p>
           <div style={buttonRow}>
             <button
@@ -111,11 +123,50 @@ export default function App() {
           <h2 style={sectionTitle}>Phase 4 — Error Boundary + Breadcrumbs</h2>
           <p style={bodyText}>
             Click some buttons above to build a breadcrumb trail, then trigger
-            the crash. The error report logged to the console will include all
-            previous interactions as context. After crashing, use{' '}
-            <strong>"Try Again"</strong> to recover without a page reload.
+            the crash. The error report will include all previous interactions
+            as context. Use <strong>"Try Again"</strong> to recover without a
+            page reload.
           </p>
           <CrashyButton />
+        </section>
+
+        {/* ── Phase 5: useObservability hook ──────────────────────────── */}
+        <section style={sectionStyle}>
+          <h2 style={sectionTitle}>Phase 5 — <code>useObservability</code> Hook</h2>
+          <p style={bodyText}>
+            For events that can't be expressed as HTML attributes (form submits,
+            A/B exposures, checkout steps), call <code>track()</code> directly.
+            It goes through the same <code>TelemetryBuffer</code>, so it inherits
+            all zero-blocking guarantees.
+          </p>
+          <pre style={snippetStyle}>{`const { track } = useObservability();
+track('form-submitted', { step: 3, cartTotal: 49.99 });`}</pre>
+          <button
+            type="button"
+            data-track-id="manual-track"
+            onClick={handleCustomTrack}
+            style={primaryBtn}
+          >
+            {customSent ? '✅ Sent!' : 'Send Custom Event'}
+          </button>
+        </section>
+
+        {/* ── Phase 6: Core Web Vitals / Global Errors callout ────────── */}
+        <section style={sectionStyle}>
+          <h2 style={sectionTitle}>Phase 6 — Core Web Vitals + Global Errors</h2>
+          <p style={bodyText}>
+            <strong>Core Web Vitals</strong> (CLS, INP, LCP, FCP, TTFB) are
+            reported automatically via{' '}
+            <code>web-vitals</code> when the page tab loses focus or the user
+            navigates away. Refresh the page and switch tabs — you should see a{' '}
+            <code>vital</code> event in the console.
+          </p>
+          <p style={bodyText}>
+            <strong>Global errors</strong> (<code>window.onerror</code>) and{' '}
+            <strong>unhandled promise rejections</strong> are also captured.
+            These two types catch crashes that happen outside React's component
+            tree — third-party scripts, raw async callbacks, etc.
+          </p>
         </section>
       </main>
     </div>
@@ -258,4 +309,16 @@ const noteStyle: React.CSSProperties = {
   fontSize: '0.875rem',
   color: '#94a3b8',
   lineHeight: 1.5,
+};
+
+const snippetStyle: React.CSSProperties = {
+  background: '#0f172a',
+  border: '1px solid #334155',
+  borderRadius: 6,
+  padding: '0.75rem 1rem',
+  fontSize: '0.82rem',
+  color: '#7dd3fc',
+  fontFamily: 'monospace',
+  marginBottom: '1rem',
+  overflowX: 'auto',
 };

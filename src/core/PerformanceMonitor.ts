@@ -1,4 +1,4 @@
-import type { PerformanceWarning, TelemetryEvent } from './types';
+import type { PerformanceWarningPayload, TelemetryEvent } from './types';
 import { generateId } from './utils';
 
 /** Only application-level network calls are tracked. Static assets are excluded. */
@@ -73,20 +73,23 @@ export class PerformanceMonitor {
   }
 
   private processEntry(entry: PerformanceEntry): void {
-    if (!(entry instanceof PerformanceResourceTiming)) return;
-    if (!TRACKED_INITIATORS.has(entry.initiatorType)) return;
-    if (entry.duration <= this.threshold) return;
+    // Use entryType check instead of instanceof PerformanceResourceTiming
+    // because the class may not be available in all environments (test/SSR).
+    if (entry.entryType !== 'resource') return;
+    const resource = entry as PerformanceResourceTiming;
+    if (!TRACKED_INITIATORS.has(resource.initiatorType)) return;
+    if (resource.duration <= this.threshold) return;
 
     // responseStart is 0 when the browser cannot expose cross-origin timing
     // without the `Timing-Allow-Origin` response header.
     const ttfb =
-      entry.responseStart > 0
-        ? Math.round(entry.responseStart - entry.requestStart)
+      resource.responseStart > 0
+        ? Math.round(resource.responseStart - resource.requestStart)
         : null;
 
-    const warning: PerformanceWarning = {
-      url: entry.name,
-      duration: Math.round(entry.duration),
+    const warning: PerformanceWarningPayload = {
+      url: resource.name,
+      duration: Math.round(resource.duration),
       ttfb,
       threshold: this.threshold,
     };
@@ -96,7 +99,7 @@ export class PerformanceMonitor {
       type: 'performance',
       timestamp: Date.now(),
       sessionId: this.sessionId,
-      payload: warning as unknown as Record<string, unknown>,
+      payload: warning,
     });
   }
 }

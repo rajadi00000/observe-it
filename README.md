@@ -9,34 +9,40 @@ An infrastructure-grade telemetry library built on bare browser APIs — no thir
 ## System Design
 
 ```
-User Action (click / crash / slow fetch)
+User Action (click / crash / slow fetch / route change)
              │
              ▼
- ┌─────────────────────────────┐
- │     Global Click Listener   │  ← Single delegated listener on window
- │       (EventTracker)        │  ← Element.closest('[data-track-id]')
- └──────────────┬──────────────┘
-                │  TelemetryEvent
-                ▼
- ┌──────────────────────────────────┐    ┌──────────────────────────────┐
- │         TelemetryBuffer          │◄───│      PerformanceMonitor       │
- │      (in-memory event queue)     │    │  PerformanceObserver watches  │
- │                                  │    │  fetch/XHR resource entries   │
- │  push() → scheduleIdleFlush()    │    │  and flags any > threshold    │
- └──────────────┬───────────────────┘    └──────────────────────────────┘
-                │
-                │  requestIdleCallback fires when browser is idle
-                ▼
-       navigator.sendBeacon(endpoint, batch)
-                │
-                ▼
-       POST /api/logs  ──────────►  Supabase / Firebase / any HTTP endpoint
-                │
- ┌──────────────┴──────────────────────────────────────┐
- │                  React ErrorBoundary                 │
- │  componentDidCatch → merges error with breadcrumbs  │
- │  "Try Again" resets state without a page reload     │
- └──────────────────────────────────────────────────────┘
+ ┌─────────────────────────────┐   ┌──────────────────────────────┐
+ │     Global Click Listener   │   │      GlobalErrorTracker       │
+ │       (EventTracker)        │   │  window.onerror              │
+ │  Element.closest('[data-    │   │  window.unhandledrejection    │
+ │  track-id]')                │   └──────────────┬───────────────┘
+ └──────────────┬──────────────┘                  │
+                │                                 │
+ ┌──────────────┴──────────────────────────────────┴────────────────┐
+ │                       TelemetryBuffer                            │
+ │  push() → scheduleIdleFlush() → requestIdleCallback / setTimeout │
+ └────────────────────────────────────┬─────────────────────────────┘
+              ┌──────────────┬────────┘
+              │              │
+ ┌────────────┴─────┐  ┌─────┴─────────────┐  ┌───────────────────┐
+ │ NavigationTracker│  │ PerformanceMonitor │  │   VitalsMonitor   │
+ │ history.pushState│  │ PerformanceObserver│  │ web-vitals library│
+ │ replaceState     │  │ fetch/XHR > 500ms  │  │ CLS,INP,LCP,FCP,  │
+ │ popstate         │  │ TTFB calculation   │  │ TTFB              │
+ └──────────────────┘  └────────────────────┘  └───────────────────┘
+              │
+              ▼
+    navigator.sendBeacon(endpoint, batch)
+              │
+              ▼
+    POST /api/logs  ──────────►  Supabase / Firebase / any HTTP endpoint
+
+ ┌────────────────────────────────────────────────────────────────┐
+ │                      React ErrorBoundary                       │
+ │  componentDidCatch → merges error with interaction breadcrumbs │
+ │  "Try Again" resets state without a page reload                │
+ └────────────────────────────────────────────────────────────────┘
 ```
 
 ---
@@ -53,6 +59,8 @@ User Action (click / crash / slow fetch)
 | Telemetry errors crashing the app | All subsystems wrapped in try/catch | Monitoring code **must** be invisible to the end user |
 | High ingestion costs at scale | `sampleRate` config (0–1) | Track only a fraction of sessions in production |
 | Safari / older browser support | `setTimeout` fallback | Graceful degradation when `requestIdleCallback` is unavailable |
+| Oversized beacon payloads | String truncation + batch splitting | Stays within the sendBeacon ~64 KB spec limit |
+| Inconsistent sampling on hot-reload | `sessionStorage` persistence | Decision is stable for the entire session, not re-rolled on re-mount |
 
 ---
 
@@ -73,11 +81,31 @@ export function Root() {
         sampleRate: 0.1,           // Only track 10% of users to save costs
         performanceThreshold: 500, // Flag API calls slower than 500 ms
         debug: false,
+        // Optional — all default to false (enabled):
+        // disableVitals: false,        // Core Web Vitals reporting
+        // disableNavigation: false,    // SPA route-change tracking
+        // disableGlobalErrors: false,  // window.onerror + unhandledrejection
       }}
     >
       <App />
     </ObservabilityWrapper>
   );
+}
+```
+
+### Manual Tracking via `useObservability`
+
+For events that can't be expressed as HTML attributes (form submits, A/B exposures, checkout steps), use the hook:
+
+```tsx
+import { useObservability } from 'observe-it';
+
+function CheckoutForm() {
+  const { track } = useObservability();
+
+  const handleSubmit = () => {
+    track('checkout-completed', { step: 4, total: 149.99, currency: 'USD' });
+  };
 }
 ```
 
